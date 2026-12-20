@@ -2,20 +2,27 @@
 
 Peanut is a simple application framework built with Dear ImGui and designed to be used with Vulkan - basically this means you can seemlessly blend real-time Vulkan rendering with a great UI library to build desktop applications. The plan is to expand Peanut to include common utilities to make immediate-mode desktop apps and simple Vulkan applications.
 
-Currently supports Windows - with macOS and Linux support planned. Setup scripts support Visual Studio 2022 by default.
+Peanut currently targets Windows x64.
 
 ![PeanutExample](https://hazelengine.com/images/ForestLauncherScreenshot.jpg)
 _<center>Forest Launcher - an application made with Peanut</center>_
 
 ## Requirements
-- [Visual Studio 2022](https://visualstudio.com) (not strictly required, however included setup scripts only support this)
-- [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows) (preferably a recent version)
+- [Xmake](https://xmake.io/), MSVC Build Tools with C++17 support, and the Windows SDK.
+- [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows) with `VULKAN_SDK` set, plus a Vulkan 1.3 driver supporting dynamic rendering and synchronization2. Debug builds use the Khronos validation layer.
 
 ## Getting Started
-Once you've cloned, run `scripts/Setup.bat` to generate Visual Studio 2022 solution/project files. Once you've opened the solution, you can run the PeanutApp project to see a basic example (code in `PeanutApp.cpp`). I recommend modifying that PeanutApp project to create your own application, as everything should be setup and ready to go.
+Run these commands from the Peanut directory. The explicit project directory also works when Peanut is a submodule of another Xmake project.
 
-### 3rd party libaries
-- [Dear ImGui](https://github.com/ocornut/imgui)
+```powershell
+git submodule update --init --recursive
+xmake f -P . -m release -y
+xmake build -P . PeanutApp
+xmake run -P . PeanutApp
+```
+
+### 3rd party libraries
+- [Dear ImGui](https://github.com/ocornut/imgui) (v1.93.1-docking)
 - [GLFW](https://github.com/glfw/glfw)
 - [stb_image](https://github.com/nothings/stb)
 - [GLM](https://github.com/g-truc/glm) (included for convenience)

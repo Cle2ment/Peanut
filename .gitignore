@@ -1,5 +1,7 @@
 # Directories
 .vs/
+/.xmake/
+/build/
 bin/
 bin-int/
 
