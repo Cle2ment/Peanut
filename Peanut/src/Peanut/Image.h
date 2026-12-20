@@ -35,6 +35,7 @@ namespace Peanut {
 	private:
 		void AllocateMemory(uint64_t size);
 		void Release();
+		void CreateUpload(VkDeviceSize size);
 	private:
 		uint32_t m_Width = 0, m_Height = 0;
 
@@ -44,10 +45,15 @@ namespace Peanut {
 
 		ImageFormat m_Format = ImageFormat::None;
 
-		VkBuffer m_StagingBuffer = nullptr;
-		VkDeviceMemory m_StagingBufferMemory = nullptr;
-
-		size_t m_AlignedSize = 0;
+		struct Upload
+		{
+			VkBuffer buffer = VK_NULL_HANDLE;
+			VkDeviceMemory memory = VK_NULL_HANDLE;
+			void* mapped = nullptr;
+			VkCommandPool pool = VK_NULL_HANDLE;
+			VkCommandBuffer command = VK_NULL_HANDLE;
+			VkFence fence = VK_NULL_HANDLE;
+		} m_Upload;
 
 		VkDescriptorSet m_DescriptorSet = nullptr;
 

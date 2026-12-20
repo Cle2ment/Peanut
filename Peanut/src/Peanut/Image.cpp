@@ -18,7 +18,7 @@ namespace Peanut {
 			vkGetPhysicalDeviceMemoryProperties(Application::GetPhysicalDevice(), &prop);
 			for (uint32_t i = 0; i < prop.memoryTypeCount; i++)
 			{
-				if ((prop.memoryTypes[i].propertyFlags & properties) == properties && type_bits & (1 << i))
+				if ((prop.memoryTypes[i].propertyFlags & properties) == properties && type_bits & (1u << i))
 					return i;
 			}
 			
@@ -143,79 +143,101 @@ namespace Peanut {
 	void Image::Release()
 	{
 		Application::SubmitResourceFree([imageView = m_ImageView, image = m_Image,
-			memory = m_Memory, stagingBuffer = m_StagingBuffer, stagingBufferMemory = m_StagingBufferMemory,
-			descriptorSet = m_DescriptorSet]()
+			memory = m_Memory, upload = m_Upload, descriptorSet = m_DescriptorSet]()
 		{
 			VkDevice device = Application::GetDevice();
 
+			if (upload.pool)
+			{
+				vkDestroyFence(device, upload.fence, nullptr);
+				vkDestroyCommandPool(device, upload.pool, nullptr);
+				vkUnmapMemory(device, upload.memory);
+				vkDestroyBuffer(device, upload.buffer, nullptr);
+				vkFreeMemory(device, upload.memory, nullptr);
+			}
 			ImGui_ImplVulkan_RemoveTexture(descriptorSet);
 			vkDestroyImageView(device, imageView, nullptr);
 			vkDestroyImage(device, image, nullptr);
 			vkFreeMemory(device, memory, nullptr);
-			vkDestroyBuffer(device, stagingBuffer, nullptr);
-			vkFreeMemory(device, stagingBufferMemory, nullptr);
 		});
 
 		m_DescriptorSet = nullptr;
 		m_ImageView = nullptr;
 		m_Image = nullptr;
 		m_Memory = nullptr;
-		m_StagingBuffer = nullptr;
-		m_StagingBufferMemory = nullptr;
+		m_Upload = {};
+	}
+
+	void Image::CreateUpload(VkDeviceSize size)
+	{
+		const VkDevice device = Application::GetDevice();
+		VkBufferCreateInfo buffer = {};
+		buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+		buffer.size = size;
+		buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+		check_vk_result(vkCreateBuffer(device, &buffer, nullptr, &m_Upload.buffer));
+
+		VkMemoryRequirements req;
+		vkGetBufferMemoryRequirements(device, m_Upload.buffer, &req);
+		VkMemoryAllocateInfo memory = {};
+		memory.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+		memory.allocationSize = req.size;
+		memory.memoryTypeIndex = Utils::GetVulkanMemoryType(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, req.memoryTypeBits);
+		check_vk_result(vkAllocateMemory(device, &memory, nullptr, &m_Upload.memory));
+		check_vk_result(vkBindBufferMemory(device, m_Upload.buffer, m_Upload.memory, 0));
+		check_vk_result(vkMapMemory(device, m_Upload.memory, 0, VK_WHOLE_SIZE, 0, &m_Upload.mapped));
+
+		// The staging buffer and destination are fixed until resize. Record once,
+		// independently of the swapchain pools which can be reset in this same frame.
+		VkCommandPoolCreateInfo pool = {};
+		pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+		pool.queueFamilyIndex = Application::GetQueueFamily();
+		check_vk_result(vkCreateCommandPool(device, &pool, nullptr, &m_Upload.pool));
+		VkCommandBufferAllocateInfo alloc = {};
+		alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+		alloc.commandPool = m_Upload.pool;
+		alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+		alloc.commandBufferCount = 1;
+		check_vk_result(vkAllocateCommandBuffers(device, &alloc, &m_Upload.command));
+		VkCommandBufferBeginInfo begin = {};
+		begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+		check_vk_result(vkBeginCommandBuffer(m_Upload.command, &begin));
+		RecordUpload(m_Upload.command, m_Upload.buffer, m_Image, m_Width, m_Height);
+		check_vk_result(vkEndCommandBuffer(m_Upload.command));
+
+		VkFenceCreateInfo fence = {};
+		fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+		check_vk_result(vkCreateFence(device, &fence, nullptr, &m_Upload.fence));
 	}
 
 	void Image::SetData(const void* data)
 	{
-		VkDevice device = Application::GetDevice();
-
-		size_t upload_size = m_Width * m_Height * Utils::BytesPerPixel(m_Format);
-
-		VkResult err;
-
-		if (!m_StagingBuffer)
+		const VkDevice device = Application::GetDevice();
+		const size_t size = static_cast<size_t>(m_Width) * m_Height * Utils::BytesPerPixel(m_Format);
+		if (!m_Upload.pool)
+			CreateUpload(size);
+		else
 		{
-			// Create the Upload Buffer
-			{
-				VkBufferCreateInfo buffer_info = {};
-				buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-				buffer_info.size = upload_size;
-				buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-				buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-				err = vkCreateBuffer(device, &buffer_info, nullptr, &m_StagingBuffer);
-				check_vk_result(err);
-				VkMemoryRequirements req;
-				vkGetBufferMemoryRequirements(device, m_StagingBuffer, &req);
-				m_AlignedSize = req.size;
-				VkMemoryAllocateInfo alloc_info = {};
-				alloc_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-				alloc_info.allocationSize = req.size;
-				alloc_info.memoryTypeIndex = Utils::GetVulkanMemoryType(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, req.memoryTypeBits);
-				err = vkAllocateMemory(device, &alloc_info, nullptr, &m_StagingBufferMemory);
-				check_vk_result(err);
-				err = vkBindBufferMemory(device, m_StagingBuffer, m_StagingBufferMemory, 0);
-				check_vk_result(err);
-			}
-
+			// Wait only when reusing the staging memory, not on the current frame's copy.
+			check_vk_result(vkWaitForFences(device, 1, &m_Upload.fence, VK_TRUE, UINT64_MAX));
+			check_vk_result(vkResetFences(device, 1, &m_Upload.fence));
 		}
 
-		// Upload to Buffer
-		{
-			char* map = NULL;
-			err = vkMapMemory(device, m_StagingBufferMemory, 0, m_AlignedSize, 0, reinterpret_cast<void**>(&map));
-			check_vk_result(err);
-			memcpy(map, data, upload_size);
-			VkMappedMemoryRange range[1] = {};
-			range[0].sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-			range[0].memory = m_StagingBufferMemory;
-			range[0].size = m_AlignedSize;
-			err = vkFlushMappedMemoryRanges(device, 1, range);
-			check_vk_result(err);
-			vkUnmapMemory(device, m_StagingBufferMemory);
-		}
+		memcpy(m_Upload.mapped, data, size);
+		VkMappedMemoryRange range = {};
+		range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+		range.memory = m_Upload.memory;
+		range.size = VK_WHOLE_SIZE;
+		check_vk_result(vkFlushMappedMemoryRanges(device, 1, &range));
 
-		VkCommandBuffer cmd = Application::GetCommandBuffer(true);
-		RecordUpload(cmd, m_StagingBuffer, m_Image, m_Width, m_Height);
-		Application::FlushCommandBuffer(cmd);
+		VkCommandBufferSubmitInfo command = {};
+		command.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+		command.commandBuffer = m_Upload.command;
+		VkSubmitInfo2 submit = {};
+		submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+		submit.commandBufferInfoCount = 1;
+		submit.pCommandBufferInfos = &command;
+		check_vk_result(vkQueueSubmit2(Application::GetQueue(), 1, &submit, m_Upload.fence));
 	}
 
 	void Image::RecordUpload(VkCommandBuffer cmd, VkBuffer src, VkImage dst, uint32_t width, uint32_t height)

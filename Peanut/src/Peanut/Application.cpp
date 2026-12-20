@@ -146,7 +146,7 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 			features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
 			features.pNext = &features13;
 			vkGetPhysicalDeviceFeatures2(gpu, &features);
-			if (!features13.synchronization2)
+			if (!features13.synchronization2 || !features13.dynamicRendering)
 				continue;
 
 			uint32_t count = 0;
@@ -180,8 +180,13 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 		std::vector<VkExtensionProperties> available(count);
 		check_vk_result(vkEnumerateDeviceExtensionProperties(g_PhysicalDevice, nullptr, &count, available.data()));
 		for (const auto& ext : available)
+		{
+			// Interop is optional: presentation and host uploads do not require Win32 exports.
 			if (std::strcmp(ext.extensionName, "VK_KHR_external_memory_win32") == 0)
 				device_extensions.push_back("VK_KHR_external_memory_win32");
+			if (std::strcmp(ext.extensionName, "VK_KHR_external_semaphore_win32") == 0)
+				device_extensions.push_back("VK_KHR_external_semaphore_win32");
+		}
 #endif
 		const float queue_priority[] = { 1.0f };
 		VkDeviceQueueCreateInfo queue_info[1] = {};
@@ -192,6 +197,7 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 		VkPhysicalDeviceVulkan13Features features13 = {};
 		features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
 		features13.synchronization2 = VK_TRUE;
+		features13.dynamicRendering = VK_TRUE;
 		VkDeviceCreateInfo create_info = {};
 		create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 		create_info.pNext = &features13;
@@ -239,7 +245,7 @@ static void SetupVulkanWindow(ImGui_ImplVulkanH_Window* wd, VkSurfaceKHR surface
 
 	// Check for WSI support
 	VkBool32 res;
-	vkGetPhysicalDeviceSurfaceSupportKHR(g_PhysicalDevice, g_QueueFamily, wd->Surface, &res);
+	check_vk_result(vkGetPhysicalDeviceSurfaceSupportKHR(g_PhysicalDevice, g_QueueFamily, wd->Surface, &res));
 	if (res != VK_TRUE)
 	{
 		fprintf(stderr, "Error no WSI support on physical device 0\n");
@@ -260,7 +266,7 @@ static void SetupVulkanWindow(ImGui_ImplVulkanH_Window* wd, VkSurfaceKHR surface
 	wd->PresentMode = ImGui_ImplVulkanH_SelectPresentMode(g_PhysicalDevice, wd->Surface, &present_modes[0], IM_ARRAYSIZE(present_modes));
 	//printf("[vulkan] Selected PresentMode = %d\n", wd->PresentMode);
 
-	// Create SwapChain, RenderPass, Framebuffer, etc.
+	wd->UseDynamicRendering = true;
 	IM_ASSERT(g_MinImageCount >= 2);
 	ImGui_ImplVulkanH_CreateOrResizeWindow(g_Instance, g_PhysicalDevice, g_Device, wd, g_QueueFamily, g_Allocator, width, height, g_MinImageCount, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 }
@@ -346,23 +352,51 @@ static bool FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
 		err = vkBeginCommandBuffer(fd->CommandBuffer, &info);
 		check_vk_result(err);
 	}
-	{
-		VkRenderPassBeginInfo info = {};
-		info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-		info.renderPass = wd->RenderPass;
-		info.framebuffer = wd->Frames[wd->FrameIndex].Framebuffer;
-		info.renderArea.extent.width = wd->Width;
-		info.renderArea.extent.height = wd->Height;
-		info.clearValueCount = 1;
-		info.pClearValues = &wd->ClearValue;
-		vkCmdBeginRenderPass(fd->CommandBuffer, &info, VK_SUBPASS_CONTENTS_INLINE);
-	}
 
-	// Record dear imgui primitives into command buffer
+	// The acquired image may differ from the frame slot. Clear it without preserving
+	// the previous presentation; the layout transition must follow the acquire wait.
+	const auto& target = wd->Frames[wd->FrameIndex];
+	VkImageMemoryBarrier2 barrier = {};
+	barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+	barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+	barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+	barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+	barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.image = target.Backbuffer;
+	barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+	VkDependencyInfo dependency = {};
+	dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+	dependency.imageMemoryBarrierCount = 1;
+	dependency.pImageMemoryBarriers = &barrier;
+	vkCmdPipelineBarrier2(fd->CommandBuffer, &dependency);
+
+	VkRenderingAttachmentInfo color = {};
+	color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+	color.imageView = target.BackbufferView;
+	color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+	color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	color.clearValue = wd->ClearValue;
+	VkRenderingInfo rendering = {};
+	rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+	rendering.renderArea.extent = { static_cast<uint32_t>(wd->Width), static_cast<uint32_t>(wd->Height) };
+	rendering.layerCount = 1;
+	rendering.colorAttachmentCount = 1;
+	rendering.pColorAttachments = &color;
+	vkCmdBeginRendering(fd->CommandBuffer, &rendering);
 	ImGui_ImplVulkan_RenderDrawData(draw_data, fd->CommandBuffer);
+	vkCmdEndRendering(fd->CommandBuffer);
 
-	// Submit command buffer
-	vkCmdEndRenderPass(fd->CommandBuffer);
+	barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+	barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+	barrier.dstAccessMask = VK_ACCESS_2_NONE;
+	barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+	vkCmdPipelineBarrier2(fd->CommandBuffer, &dependency);
+
 	VkSemaphoreSubmitInfo wait = {};
 	wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
 	wait.semaphore = image_acquired_semaphore;
@@ -450,7 +484,7 @@ namespace Peanut {
 		VkResult err = glfwCreateWindowSurface(g_Instance, m_WindowHandle, g_Allocator, &surface);
 		check_vk_result(err);
 
-		// Create Framebuffers
+		// Create the main swapchain
 		int w, h;
 		glfwGetFramebufferSize(m_WindowHandle, &w, &h);
 		ImGui_ImplVulkanH_Window* wd = &g_MainWindowData;
@@ -493,8 +527,12 @@ namespace Peanut {
 		init_info.Queue = g_Queue;
 		init_info.PipelineCache = g_PipelineCache;
 		init_info.DescriptorPool = g_DescriptorPool;
-		init_info.PipelineInfoMain.RenderPass = wd->RenderPass;
-		init_info.PipelineInfoMain.Subpass = 0;
+		init_info.UseDynamicRendering = true;
+		auto& rendering = init_info.PipelineInfoMain.PipelineRenderingCreateInfo;
+		rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+		rendering.colorAttachmentCount = 1;
+		rendering.pColorAttachmentFormats = &wd->SurfaceFormat.format;
+		init_info.PipelineInfoForViewports.PipelineRenderingCreateInfo = rendering;
 		init_info.MinImageCount = g_MinImageCount;
 		init_info.ImageCount = wd->ImageCount;
 		init_info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
@@ -555,26 +593,20 @@ namespace Peanut {
 			for (auto& layer : m_LayerStack)
 				layer->OnUpdate(m_TimeStep);
 
-			// Resize swap chain?
-			if (g_SwapChainRebuild)
+			int width, height;
+			glfwGetFramebufferSize(m_WindowHandle, &width, &height);
+			if (width > 0 && height > 0 && (g_SwapChainRebuild || width != wd->Width || height != wd->Height))
 			{
-				int width, height;
-				glfwGetFramebufferSize(m_WindowHandle, &width, &height);
-				if (width > 0 && height > 0)
-				{
-					ImGui_ImplVulkan_SetMinImageCount(g_MinImageCount);
-					ImGui_ImplVulkanH_CreateOrResizeWindow(g_Instance, g_PhysicalDevice, g_Device, &g_MainWindowData, g_QueueFamily, g_Allocator, width, height, g_MinImageCount, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
-					// The helper waits for device idle before replacing all frame resources.
-					DrainResourceFreeQueue();
-					s_ResourceFreeQueue.resize(wd->ImageCount);
-					wd->FrameIndex = wd->SemaphoreIndex = 0;
-
-					// Clear allocated command buffers from here since entire pool is destroyed
-					s_AllocatedCommandBuffers.clear();
-					s_AllocatedCommandBuffers.resize(g_MainWindowData.ImageCount);
-
-					g_SwapChainRebuild = false;
-				}
+				ImGui_ImplVulkan_SetMinImageCount(g_MinImageCount);
+				ImGui_ImplVulkanH_CreateOrResizeWindow(g_Instance, g_PhysicalDevice, g_Device, wd,
+					g_QueueFamily, g_Allocator, width, height, g_MinImageCount, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+				// The helper waits for device idle before replacing all frame resources.
+				DrainResourceFreeQueue();
+				s_ResourceFreeQueue.resize(wd->ImageCount);
+				s_AllocatedCommandBuffers.clear();
+				s_AllocatedCommandBuffers.resize(wd->ImageCount);
+				wd->FrameIndex = wd->SemaphoreIndex = 0;
+				g_SwapChainRebuild = false;
 			}
 
 			// Start the Dear ImGui frame
@@ -659,6 +691,14 @@ namespace Peanut {
 			// Present Main Platform Window
 			if (submitted)
 				FramePresent(wd);
+			else if (!s_PendingResourceFree.empty())
+			{
+				// A detached viewport may still resize while the main window is minimized.
+				// No main fence will retire these resources; drain only when necessary.
+				check_vk_result(vkQueueWaitIdle(g_Queue));
+				DrainResourceFreeQueue();
+				s_ResourceFreeQueue.resize(wd->ImageCount);
+			}
 
 			float time = GetTime();
 			m_FrameTime = time - m_LastFrameTime;

@@ -60,8 +60,8 @@ target("Peanut")
     )
 
     -- Include paths
+    add_includedirs("Peanut/src", {public = true})
     add_includedirs(
-        "Peanut/src",
         "vendor/imgui",
         "vendor/imgui/backends",
         "vendor/GLFW/include",
@@ -81,9 +81,7 @@ target("Peanut")
     end
 
     -- Config defines
-    add_defines("PN_DEBUG", { debug = true })
-    add_defines("PN_RELEASE", { release = true })
-    add_defines("PN_DIST", { releasedbg = true })
+    add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
 
 -- ── PeanutApp (example executable) ──
 target("PeanutApp")
@@ -93,7 +91,7 @@ target("PeanutApp")
     add_files("PeanutApp/src/**.cpp")
     add_deps("Peanut")
 
-    -- Inherit Peanut's dependency include paths
+    -- Headers used directly by the example
     add_includedirs(
         "vendor/imgui",
         "vendor/imgui/backends",
@@ -106,6 +104,4 @@ target("PeanutApp")
         add_defines("PN_PLATFORM_WINDOWS")
     end
 
-    add_defines("PN_DEBUG", { debug = true })
-    add_defines("PN_RELEASE", { release = true })
-    add_defines("PN_DIST", { releasedbg = true })
+    add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
