@@ -28,9 +28,6 @@
 #endif
 
 //#define IMGUI_UNLIMITED_FRAME_RATE
-#ifdef _DEBUG
-#define IMGUI_VULKAN_DEBUG_REPORT
-#endif
 
 static constexpr uint32_t kVulkanApiVersion = VK_API_VERSION_1_3;
 static VkAllocationCallbacks* g_Allocator = NULL;
@@ -39,7 +36,9 @@ static VkPhysicalDevice         g_PhysicalDevice = VK_NULL_HANDLE;
 static VkDevice                 g_Device = VK_NULL_HANDLE;
 static uint32_t                 g_QueueFamily = static_cast<uint32_t>(-1);
 static VkQueue                  g_Queue = VK_NULL_HANDLE;
-static VkDebugReportCallbackEXT g_DebugReport = VK_NULL_HANDLE;
+#if defined(PN_DEBUG) || defined(_DEBUG)
+static VkDebugUtilsMessengerEXT g_DebugMessenger = VK_NULL_HANDLE;
+#endif
 static VkPipelineCache          g_PipelineCache = VK_NULL_HANDLE;
 static VkDescriptorPool         g_DescriptorPool = VK_NULL_HANDLE;
 
@@ -76,14 +75,14 @@ void check_vk_result(VkResult err)
 		abort();
 }
 
-#ifdef IMGUI_VULKAN_DEBUG_REPORT
-static VKAPI_ATTR VkBool32 VKAPI_CALL debug_report(VkDebugReportFlagsEXT flags, VkDebugReportObjectTypeEXT objectType, uint64_t object, size_t location, int32_t messageCode, const char* pLayerPrefix, const char* pMessage, void* pUserData)
+#if defined(PN_DEBUG) || defined(_DEBUG)
+static VKAPI_ATTR VkBool32 VKAPI_CALL DebugMessage(VkDebugUtilsMessageSeverityFlagBitsEXT,
+	VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* data, void*)
 {
-	static_cast<void>(flags); static_cast<void>(object); static_cast<void>(location); static_cast<void>(messageCode); static_cast<void>(pUserData); static_cast<void>(pLayerPrefix); // Unused arguments
-	fprintf(stderr, "[vulkan] Debug report from ObjectType: %i\nMessage: %s\n\n", objectType, pMessage);
+	fprintf(stderr, "[vulkan] %s\n", data->pMessage);
 	return VK_FALSE;
 }
-#endif // IMGUI_VULKAN_DEBUG_REPORT
+#endif
 
 static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 {
@@ -99,39 +98,28 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 		create_info.pApplicationInfo = &appInfo;
 		create_info.enabledExtensionCount = extensions_count;
 		create_info.ppEnabledExtensionNames = extensions;
-#ifdef IMGUI_VULKAN_DEBUG_REPORT
-		// Enabling validation layers
+#if defined(PN_DEBUG) || defined(_DEBUG)
 		const char* layers[] = { "VK_LAYER_KHRONOS_validation" };
 		create_info.enabledLayerCount = 1;
 		create_info.ppEnabledLayerNames = layers;
+		std::vector<const char*> debugExtensions(extensions, extensions + extensions_count);
+		debugExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+		create_info.enabledExtensionCount = static_cast<uint32_t>(debugExtensions.size());
+		create_info.ppEnabledExtensionNames = debugExtensions.data();
 
-		// Enable debug report extension (we need additional storage, so we duplicate the user array to add our new extension to it)
-		std::vector<const char*> extensions_ext(extensions, extensions + extensions_count);
-		extensions_ext.push_back("VK_EXT_debug_report");
-		create_info.enabledExtensionCount = static_cast<uint32_t>(extensions_ext.size());
-		create_info.ppEnabledExtensionNames = extensions_ext.data();
-
-		// Create Vulkan Instance
-		err = vkCreateInstance(&create_info, g_Allocator, &g_Instance);
-		check_vk_result(err);
-
-		// Get the function pointer (required for any extensions)
-		auto vkCreateDebugReportCallbackEXT = reinterpret_cast<PFN_vkCreateDebugReportCallbackEXT>(vkGetInstanceProcAddr(g_Instance, "vkCreateDebugReportCallbackEXT"));
-		IM_ASSERT(vkCreateDebugReportCallbackEXT != NULL);
-
-		// Setup the debug report callback
-		VkDebugReportCallbackCreateInfoEXT debug_report_ci = {};
-		debug_report_ci.sType = VK_STRUCTURE_TYPE_DEBUG_REPORT_CALLBACK_CREATE_INFO_EXT;
-		debug_report_ci.flags = VK_DEBUG_REPORT_ERROR_BIT_EXT | VK_DEBUG_REPORT_WARNING_BIT_EXT | VK_DEBUG_REPORT_PERFORMANCE_WARNING_BIT_EXT;
-		debug_report_ci.pfnCallback = debug_report;
-		debug_report_ci.pUserData = NULL;
-		err = vkCreateDebugReportCallbackEXT(g_Instance, &debug_report_ci, g_Allocator, &g_DebugReport);
-		check_vk_result(err);
-#else
-		// Create Vulkan Instance without any debug feature
-		err = vkCreateInstance(&create_info, g_Allocator, &g_Instance);
-		check_vk_result(err);
-		IM_UNUSED(g_DebugReport);
+		VkDebugUtilsMessengerCreateInfoEXT debug = {};
+		debug.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+		debug.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+		debug.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT
+			| VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+		debug.pfnUserCallback = DebugMessage;
+		create_info.pNext = &debug;
+#endif
+		check_vk_result(vkCreateInstance(&create_info, g_Allocator, &g_Instance));
+#if defined(PN_DEBUG) || defined(_DEBUG)
+		auto createMessenger = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+			vkGetInstanceProcAddr(g_Instance, "vkCreateDebugUtilsMessengerEXT"));
+		check_vk_result(createMessenger(g_Instance, &debug, g_Allocator, &g_DebugMessenger));
 #endif
 	}
 
@@ -152,8 +140,27 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 			vkGetPhysicalDeviceProperties(gpu, &properties);
 			if (properties.apiVersion < kVulkanApiVersion)
 				continue;
-			if (!g_PhysicalDevice || properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
-				g_PhysicalDevice = gpu;
+			VkPhysicalDeviceVulkan13Features features13 = {};
+			features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+			VkPhysicalDeviceFeatures2 features = {};
+			features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+			features.pNext = &features13;
+			vkGetPhysicalDeviceFeatures2(gpu, &features);
+			if (!features13.synchronization2)
+				continue;
+
+			uint32_t count = 0;
+			vkGetPhysicalDeviceQueueFamilyProperties(gpu, &count, nullptr);
+			std::vector<VkQueueFamilyProperties> queues(count);
+			vkGetPhysicalDeviceQueueFamilyProperties(gpu, &count, queues.data());
+			uint32_t family = 0;
+			while (family < count && (!(queues[family].queueFlags & VK_QUEUE_GRAPHICS_BIT)
+				|| !glfwGetPhysicalDevicePresentationSupport(g_Instance, gpu, family)))
+				++family;
+			if (family == count)
+				continue;
+			g_QueueFamily = family;
+			g_PhysicalDevice = gpu;
 			if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
 				break;
 		}
@@ -162,21 +169,6 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 			fprintf(stderr, "Peanut requires a Vulkan 1.3 graphics device.\n");
 			exit(EXIT_FAILURE);
 		}
-	}
-
-	// Select graphics queue family
-	{
-		uint32_t count;
-		vkGetPhysicalDeviceQueueFamilyProperties(g_PhysicalDevice, &count, NULL);
-		std::vector<VkQueueFamilyProperties> queues(count);
-		vkGetPhysicalDeviceQueueFamilyProperties(g_PhysicalDevice, &count, queues.data());
-		for (uint32_t i = 0; i < count; i++)
-			if (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
-			{
-				g_QueueFamily = i;
-				break;
-			}
-		IM_ASSERT(g_QueueFamily != static_cast<uint32_t>(-1));
 	}
 
 	// Create Logical Device (with 1 queue)
@@ -197,8 +189,12 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 		queue_info[0].queueFamilyIndex = g_QueueFamily;
 		queue_info[0].queueCount = 1;
 		queue_info[0].pQueuePriorities = queue_priority;
+		VkPhysicalDeviceVulkan13Features features13 = {};
+		features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+		features13.synchronization2 = VK_TRUE;
 		VkDeviceCreateInfo create_info = {};
 		create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+		create_info.pNext = &features13;
 		create_info.queueCreateInfoCount = sizeof(queue_info) / sizeof(queue_info[0]);
 		create_info.pQueueCreateInfos = queue_info;
 		create_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
@@ -273,13 +269,12 @@ static void CleanupVulkan()
 {
 	vkDestroyDescriptorPool(g_Device, g_DescriptorPool, g_Allocator);
 
-#ifdef IMGUI_VULKAN_DEBUG_REPORT
-	// Remove the debug report callback
-	auto vkDestroyDebugReportCallbackEXT = reinterpret_cast<PFN_vkDestroyDebugReportCallbackEXT>(vkGetInstanceProcAddr(g_Instance, "vkDestroyDebugReportCallbackEXT"));
-	vkDestroyDebugReportCallbackEXT(g_Instance, g_DebugReport, g_Allocator);
-#endif // IMGUI_VULKAN_DEBUG_REPORT
-
 	vkDestroyDevice(g_Device, g_Allocator);
+#if defined(PN_DEBUG) || defined(_DEBUG)
+	auto destroyMessenger = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+		vkGetInstanceProcAddr(g_Instance, "vkDestroyDebugUtilsMessengerEXT"));
+	destroyMessenger(g_Instance, g_DebugMessenger, g_Allocator);
+#endif
 	vkDestroyInstance(g_Instance, g_Allocator);
 }
 
@@ -287,6 +282,24 @@ static void CleanupVulkanWindow()
 {
 	ImGui_ImplVulkanH_DestroyWindow(g_Instance, g_Device, &g_MainWindowData, g_Allocator);
 	vkDestroySurfaceKHR(g_Instance, g_MainWindowData.Surface, g_Allocator);
+}
+
+static void Submit(VkCommandBuffer commandBuffer, VkFence fence,
+	const VkSemaphoreSubmitInfo* wait = nullptr, const VkSemaphoreSubmitInfo* signal = nullptr)
+{
+	check_vk_result(vkEndCommandBuffer(commandBuffer));
+	VkCommandBufferSubmitInfo command = {};
+	command.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+	command.commandBuffer = commandBuffer;
+	VkSubmitInfo2 submit = {};
+	submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+	submit.waitSemaphoreInfoCount = wait ? 1 : 0;
+	submit.pWaitSemaphoreInfos = wait;
+	submit.commandBufferInfoCount = 1;
+	submit.pCommandBufferInfos = &command;
+	submit.signalSemaphoreInfoCount = signal ? 1 : 0;
+	submit.pSignalSemaphoreInfos = signal;
+	check_vk_result(vkQueueSubmit2(g_Queue, 1, &submit, fence));
 }
 
 static bool FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
@@ -350,23 +363,15 @@ static bool FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
 
 	// Submit command buffer
 	vkCmdEndRenderPass(fd->CommandBuffer);
-	{
-		VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		VkSubmitInfo info = {};
-		info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-		info.waitSemaphoreCount = 1;
-		info.pWaitSemaphores = &image_acquired_semaphore;
-		info.pWaitDstStageMask = &wait_stage;
-		info.commandBufferCount = 1;
-		info.pCommandBuffers = &fd->CommandBuffer;
-		info.signalSemaphoreCount = 1;
-		info.pSignalSemaphores = &render_complete_semaphore;
-
-		err = vkEndCommandBuffer(fd->CommandBuffer);
-		check_vk_result(err);
-		err = vkQueueSubmit(g_Queue, 1, &info, fd->Fence);
-		check_vk_result(err);
-	}
+	VkSemaphoreSubmitInfo wait = {};
+	wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+	wait.semaphore = image_acquired_semaphore;
+	wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+	VkSemaphoreSubmitInfo signal = {};
+	signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+	signal.semaphore = render_complete_semaphore;
+	signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+	Submit(fd->CommandBuffer, fd->Fence, &wait, &signal);
 	return true;
 }
 
@@ -726,29 +731,12 @@ namespace Peanut {
 
 	void Application::FlushCommandBuffer(VkCommandBuffer commandBuffer)
 	{
-		const uint64_t DEFAULT_FENCE_TIMEOUT = 100000000000;
-
-		VkSubmitInfo end_info = {};
-		end_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-		end_info.commandBufferCount = 1;
-		end_info.pCommandBuffers = &commandBuffer;
-		auto err = vkEndCommandBuffer(commandBuffer);
-		check_vk_result(err);
-
-		// Create fence to ensure that the command buffer has finished executing
-		VkFenceCreateInfo fenceCreateInfo = {};
-		fenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-		fenceCreateInfo.flags = 0;
+		VkFenceCreateInfo info = {};
+		info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
 		VkFence fence;
-		err = vkCreateFence(g_Device, &fenceCreateInfo, nullptr, &fence);
-		check_vk_result(err);
-
-		err = vkQueueSubmit(g_Queue, 1, &end_info, fence);
-		check_vk_result(err);
-
-		err = vkWaitForFences(g_Device, 1, &fence, VK_TRUE, DEFAULT_FENCE_TIMEOUT);
-		check_vk_result(err);
-
+		check_vk_result(vkCreateFence(g_Device, &info, nullptr, &fence));
+		Submit(commandBuffer, fence);
+		check_vk_result(vkWaitForFences(g_Device, 1, &fence, VK_TRUE, UINT64_MAX));
 		vkDestroyFence(g_Device, fence, nullptr);
 	}
 

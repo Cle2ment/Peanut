@@ -22,6 +22,9 @@ namespace Peanut {
 
 		void SetData(const void* data);
 
+		// Copy a ready, tightly packed buffer into a full image for fragment sampling.
+		static void RecordUpload(VkCommandBuffer cmd, VkBuffer src, VkImage dst, uint32_t width, uint32_t height);
+
 		VkDescriptorSet GetDescriptorSet() const { return m_DescriptorSet; }
 		VkImage GetImage() const { return m_Image; }
 
@@ -38,7 +41,6 @@ namespace Peanut {
 		VkImage m_Image = nullptr;
 		VkImageView m_ImageView = nullptr;
 		VkDeviceMemory m_Memory = nullptr;
-		VkSampler m_Sampler = nullptr;
 
 		ImageFormat m_Format = ImageFormat::None;
 
