@@ -14,6 +14,7 @@
 #include <vulkan/vulkan.h>
 #include <glm/glm.hpp>
 
+#include <cstring>
 #include <iostream>
 
 // Emedded font
@@ -31,6 +32,7 @@
 #define IMGUI_VULKAN_DEBUG_REPORT
 #endif
 
+static constexpr uint32_t kVulkanApiVersion = VK_API_VERSION_1_3;
 static VkAllocationCallbacks* g_Allocator = NULL;
 static VkInstance               g_Instance = VK_NULL_HANDLE;
 static VkPhysicalDevice         g_PhysicalDevice = VK_NULL_HANDLE;
@@ -49,9 +51,19 @@ static bool                     g_SwapChainRebuild = false;
 static std::vector<std::vector<VkCommandBuffer>> s_AllocatedCommandBuffers;
 static std::vector<std::vector<std::function<void()>>> s_ResourceFreeQueue;
 
-// Unlike g_MainWindowData.FrameIndex, this is not the the swapchain image index
-// and is always guaranteed to increase (eg. 0, 1, 2, 0, 1, 2)
-static uint32_t s_CurrentFrameIndex = 0;
+// Bind deferred destruction to a submission *after* the last use, including platform windows.
+static std::vector<std::function<void()>> s_PendingResourceFree;
+
+static void DrainResourceFreeQueue()
+{
+	for (auto& queue : s_ResourceFreeQueue)
+		for (auto& func : queue)
+			func();
+	s_ResourceFreeQueue.clear();
+	for (auto& func : s_PendingResourceFree)
+		func();
+	s_PendingResourceFree.clear();
+}
 
 static Peanut::Application* s_Instance = nullptr;
 
@@ -79,8 +91,12 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 
 	// Create Vulkan Instance
 	{
+		VkApplicationInfo appInfo = {};
+		appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+		appInfo.apiVersion = kVulkanApiVersion;
 		VkInstanceCreateInfo create_info = {};
 		create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+		create_info.pApplicationInfo = &appInfo;
 		create_info.enabledExtensionCount = extensions_count;
 		create_info.ppEnabledExtensionNames = extensions;
 #ifdef IMGUI_VULKAN_DEBUG_REPORT
@@ -124,28 +140,28 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 		uint32_t gpu_count;
 		err = vkEnumeratePhysicalDevices(g_Instance, &gpu_count, NULL);
 		check_vk_result(err);
-		IM_ASSERT(gpu_count > 0);
+		g_PhysicalDevice = VK_NULL_HANDLE;
 
 		std::vector<VkPhysicalDevice> gpus(gpu_count);
 		err = vkEnumeratePhysicalDevices(g_Instance, &gpu_count, gpus.data());
 		check_vk_result(err);
 
-		// If a number >1 of GPUs got reported, find discrete GPU if present, or use first one available. This covers
-		// most common cases (multi-gpu/integrated+dedicated graphics). Handling more complicated setups (multiple
-		// dedicated GPUs) is out of scope of this sample.
-		int use_gpu = 0;
-		for (int i = 0; i < static_cast<int>(gpu_count); i++)
+		for (VkPhysicalDevice gpu : gpus)
 		{
 			VkPhysicalDeviceProperties properties;
-			vkGetPhysicalDeviceProperties(gpus[i], &properties);
+			vkGetPhysicalDeviceProperties(gpu, &properties);
+			if (properties.apiVersion < kVulkanApiVersion)
+				continue;
+			if (!g_PhysicalDevice || properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+				g_PhysicalDevice = gpu;
 			if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
-			{
-				use_gpu = i;
 				break;
-			}
 		}
-
-		g_PhysicalDevice = gpus[use_gpu];
+		if (!g_PhysicalDevice)
+		{
+			fprintf(stderr, "Peanut requires a Vulkan 1.3 graphics device.\n");
+			exit(EXIT_FAILURE);
+		}
 	}
 
 	// Select graphics queue family
@@ -165,8 +181,16 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 
 	// Create Logical Device (with 1 queue)
 	{
-		int device_extension_count = 3;
-		const char* device_extensions[] = { "VK_KHR_swapchain", "VK_KHR_external_memory", "VK_KHR_external_memory_win32" };
+		std::vector<const char*> device_extensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+#ifdef PN_PLATFORM_WINDOWS
+		uint32_t count = 0;
+		check_vk_result(vkEnumerateDeviceExtensionProperties(g_PhysicalDevice, nullptr, &count, nullptr));
+		std::vector<VkExtensionProperties> available(count);
+		check_vk_result(vkEnumerateDeviceExtensionProperties(g_PhysicalDevice, nullptr, &count, available.data()));
+		for (const auto& ext : available)
+			if (std::strcmp(ext.extensionName, "VK_KHR_external_memory_win32") == 0)
+				device_extensions.push_back("VK_KHR_external_memory_win32");
+#endif
 		const float queue_priority[] = { 1.0f };
 		VkDeviceQueueCreateInfo queue_info[1] = {};
 		queue_info[0].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -177,8 +201,8 @@ static void SetupVulkan(const char** extensions, uint32_t extensions_count)
 		create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 		create_info.queueCreateInfoCount = sizeof(queue_info) / sizeof(queue_info[0]);
 		create_info.pQueueCreateInfos = queue_info;
-		create_info.enabledExtensionCount = device_extension_count;
-		create_info.ppEnabledExtensionNames = device_extensions;
+		create_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
+		create_info.ppEnabledExtensionNames = device_extensions.data();
 		err = vkCreateDevice(g_PhysicalDevice, &create_info, g_Allocator, &g_Device);
 		check_vk_result(err);
 		vkGetDeviceQueue(g_Device, g_QueueFamily, 0, &g_Queue);
@@ -265,42 +289,37 @@ static void CleanupVulkanWindow()
 	vkDestroySurfaceKHR(g_Instance, g_MainWindowData.Surface, g_Allocator);
 }
 
-static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
+static bool FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
 {
 	VkResult err;
 
-	VkSemaphore image_acquired_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].ImageAcquiredSemaphore;
-	VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
+	// Acquire semaphores and command pools are indexed by frame-in-flight. A slot
+	// can be reused only once its previous submission has consumed the acquire.
+	const uint32_t slot = wd->SemaphoreIndex;
+	ImGui_ImplVulkanH_Frame* fd = &wd->Frames[slot];
+	check_vk_result(vkWaitForFences(g_Device, 1, &fd->Fence, VK_TRUE, UINT64_MAX));
+	VkSemaphore image_acquired_semaphore = wd->FrameSemaphores[slot].ImageAcquiredSemaphore;
 	err = vkAcquireNextImageKHR(g_Device, wd->Swapchain, UINT64_MAX, image_acquired_semaphore, VK_NULL_HANDLE, &wd->FrameIndex);
-	if (err == VK_ERROR_OUT_OF_DATE_KHR || err == VK_SUBOPTIMAL_KHR)
+	if (err == VK_ERROR_OUT_OF_DATE_KHR)
 	{
 		g_SwapChainRebuild = true;
-		return;
+		return false;
 	}
-	check_vk_result(err);
-
-	s_CurrentFrameIndex = (s_CurrentFrameIndex + 1) % g_MainWindowData.ImageCount;
-
-	ImGui_ImplVulkanH_Frame* fd = &wd->Frames[wd->FrameIndex];
-	{
-		err = vkWaitForFences(g_Device, 1, &fd->Fence, VK_TRUE, UINT64_MAX);    // wait indefinitely instead of periodically checking
+	if (err == VK_SUBOPTIMAL_KHR)
+		g_SwapChainRebuild = true; // Still consume the acquire and present this image.
+	else
 		check_vk_result(err);
 
-		err = vkResetFences(g_Device, 1, &fd->Fence);
-		check_vk_result(err);
-	}
-	
+	// Presentation completion is guaranteed by re-acquiring the same image, not by the submit fence.
+	VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->FrameIndex].RenderCompleteSemaphore;
+	check_vk_result(vkResetFences(g_Device, 1, &fd->Fence));
+	for (auto& func : s_ResourceFreeQueue[slot])
+		func();
+	s_ResourceFreeQueue[slot].clear();
+	s_ResourceFreeQueue[slot].swap(s_PendingResourceFree);
 	{
-		// Free resources in queue
-		for (auto& func : s_ResourceFreeQueue[s_CurrentFrameIndex])
-			func();
-		s_ResourceFreeQueue[s_CurrentFrameIndex].clear();
-	}
-	{
-		// Free command buffers allocated by Application::GetCommandBuffer
-		// These use g_MainWindowData.FrameIndex and not s_CurrentFrameIndex because they're tied to the swapchain image index
-		auto& allocatedCommandBuffers = s_AllocatedCommandBuffers[wd->FrameIndex];
-		if (allocatedCommandBuffers.size() > 0)
+		auto& allocatedCommandBuffers = s_AllocatedCommandBuffers[slot];
+		if (!allocatedCommandBuffers.empty())
 		{
 			vkFreeCommandBuffers(g_Device, fd->CommandPool, static_cast<uint32_t>(allocatedCommandBuffers.size()), allocatedCommandBuffers.data());
 			allocatedCommandBuffers.clear();
@@ -318,7 +337,7 @@ static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
 		VkRenderPassBeginInfo info = {};
 		info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
 		info.renderPass = wd->RenderPass;
-		info.framebuffer = fd->Framebuffer;
+		info.framebuffer = wd->Frames[wd->FrameIndex].Framebuffer;
 		info.renderArea.extent.width = wd->Width;
 		info.renderArea.extent.height = wd->Height;
 		info.clearValueCount = 1;
@@ -348,13 +367,12 @@ static void FrameRender(ImGui_ImplVulkanH_Window* wd, ImDrawData* draw_data)
 		err = vkQueueSubmit(g_Queue, 1, &info, fd->Fence);
 		check_vk_result(err);
 	}
+	return true;
 }
 
 static void FramePresent(ImGui_ImplVulkanH_Window* wd)
 {
-	if (g_SwapChainRebuild)
-		return;
-	VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->SemaphoreIndex].RenderCompleteSemaphore;
+	VkSemaphore render_complete_semaphore = wd->FrameSemaphores[wd->FrameIndex].RenderCompleteSemaphore;
 	VkPresentInfoKHR info = {};
 	info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
 	info.waitSemaphoreCount = 1;
@@ -462,6 +480,7 @@ namespace Peanut {
 		// Setup Platform/Renderer backends
 		ImGui_ImplGlfw_InitForVulkan(m_WindowHandle, true);
 		ImGui_ImplVulkan_InitInfo init_info = {};
+		init_info.ApiVersion = kVulkanApiVersion;
 		init_info.Instance = g_Instance;
 		init_info.PhysicalDevice = g_PhysicalDevice;
 		init_info.Device = g_Device;
@@ -488,22 +507,14 @@ namespace Peanut {
 
 	void Application::Shutdown()
 	{
+		check_vk_result(vkDeviceWaitIdle(g_Device));
 		for (auto& layer : m_LayerStack)
 			layer->OnDetach();
 
 		m_LayerStack.clear();
 
-		// Cleanup
-		VkResult err = vkDeviceWaitIdle(g_Device);
-		check_vk_result(err);
-
-		// Free resources in queue
-		for (auto& queue : s_ResourceFreeQueue)
-		{
-			for (auto& func : queue)
-				func();
-		}
-		s_ResourceFreeQueue.clear();
+		DrainResourceFreeQueue();
+		s_AllocatedCommandBuffers.clear();
 
 		ImGui_ImplVulkan_Shutdown();
 		ImGui_ImplGlfw_Shutdown();
@@ -548,7 +559,10 @@ namespace Peanut {
 				{
 					ImGui_ImplVulkan_SetMinImageCount(g_MinImageCount);
 					ImGui_ImplVulkanH_CreateOrResizeWindow(g_Instance, g_PhysicalDevice, g_Device, &g_MainWindowData, g_QueueFamily, g_Allocator, width, height, g_MinImageCount, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
-					g_MainWindowData.FrameIndex = 0;
+					// The helper waits for device idle before replacing all frame resources.
+					DrainResourceFreeQueue();
+					s_ResourceFreeQueue.resize(wd->ImageCount);
+					wd->FrameIndex = wd->SemaphoreIndex = 0;
 
 					// Clear allocated command buffers from here since entire pool is destroyed
 					s_AllocatedCommandBuffers.clear();
@@ -628,8 +642,7 @@ namespace Peanut {
 			wd->ClearValue.color.float32[1] = clear_color.y * clear_color.w;
 			wd->ClearValue.color.float32[2] = clear_color.z * clear_color.w;
 			wd->ClearValue.color.float32[3] = clear_color.w;
-			if (!main_is_minimized)
-				FrameRender(wd, main_draw_data);
+			const bool submitted = !main_is_minimized && FrameRender(wd, main_draw_data);
 
 			// Update and Render additional Platform Windows
 			if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
@@ -639,7 +652,7 @@ namespace Peanut {
 			}
 
 			// Present Main Platform Window
-			if (!main_is_minimized)
+			if (submitted)
 				FramePresent(wd);
 
 			float time = GetTime();
@@ -690,7 +703,7 @@ namespace Peanut {
 		ImGui_ImplVulkanH_Window* wd = &g_MainWindowData;
 
 		// Use any command queue
-		VkCommandPool command_pool = wd->Frames[wd->FrameIndex].CommandPool;
+		VkCommandPool command_pool = wd->Frames[wd->SemaphoreIndex].CommandPool;
 
 		VkCommandBufferAllocateInfo cmdBufAllocateInfo = {};
 		cmdBufAllocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -698,8 +711,9 @@ namespace Peanut {
 		cmdBufAllocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
 		cmdBufAllocateInfo.commandBufferCount = 1;
 
-		VkCommandBuffer& command_buffer = s_AllocatedCommandBuffers[wd->FrameIndex].emplace_back();
+		VkCommandBuffer& command_buffer = s_AllocatedCommandBuffers[wd->SemaphoreIndex].emplace_back();
 		auto err = vkAllocateCommandBuffers(g_Device, &cmdBufAllocateInfo, &command_buffer);
+		check_vk_result(err);
 
 		VkCommandBufferBeginInfo begin_info = {};
 		begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -741,7 +755,7 @@ namespace Peanut {
 
 	void Application::SubmitResourceFree(std::function<void()>&& func)
 	{
-		s_ResourceFreeQueue[s_CurrentFrameIndex].emplace_back(func);
+		s_PendingResourceFree.emplace_back(std::move(func));
 	}
 
 }
