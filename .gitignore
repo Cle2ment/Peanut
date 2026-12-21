@@ -13,3 +13,8 @@ bin-int/
 
 # Exclude
 !vendor/bin
+
+# Legacy checkouts and headers now supplied by xrepo
+/vendor/GLFW/
+/vendor/glm/
+/vendor/stb_image/

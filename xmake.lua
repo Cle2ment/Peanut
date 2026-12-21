@@ -7,6 +7,10 @@ set_xmakever("2.7.5")
 
 add_rules("mode.debug", "mode.release", "mode.releasedbg")
 
+add_requires("glm 1.0.3")
+add_requires("stb 2026.03.18")
+add_requires("glfw 3.4")
+
 -- ── Vulkan SDK ──
 local vulkan_sdk = os.getenv("VULKAN_SDK")
 if not vulkan_sdk then
@@ -33,40 +37,14 @@ target("Peanut")
         {public = false}
     )
 
-    -- GLFW (Windows only)
-    add_files(
-        "vendor/GLFW/src/context.c",
-        "vendor/GLFW/src/init.c",
-        "vendor/GLFW/src/input.c",
-        "vendor/GLFW/src/monitor.c",
-        "vendor/GLFW/src/platform.c",
-        "vendor/GLFW/src/vulkan.c",
-        "vendor/GLFW/src/window.c",
-        "vendor/GLFW/src/egl_context.c",
-        "vendor/GLFW/src/osmesa_context.c",
-        "vendor/GLFW/src/null_init.c",
-        "vendor/GLFW/src/null_joystick.c",
-        "vendor/GLFW/src/null_monitor.c",
-        "vendor/GLFW/src/null_window.c",
-        "vendor/GLFW/src/win32_init.c",
-        "vendor/GLFW/src/win32_joystick.c",
-        "vendor/GLFW/src/win32_module.c",
-        "vendor/GLFW/src/win32_monitor.c",
-        "vendor/GLFW/src/win32_thread.c",
-        "vendor/GLFW/src/win32_time.c",
-        "vendor/GLFW/src/win32_window.c",
-        "vendor/GLFW/src/wgl_context.c",
-        {public = false}
-    )
+    add_packages("glm", "glfw", {public = true})
+    add_packages("stb")
 
     -- Include paths
     add_includedirs("Peanut/src", {public = true})
     add_includedirs(
         "vendor/imgui",
         "vendor/imgui/backends",
-        "vendor/GLFW/include",
-        "vendor/stb_image",
-        "vendor/glm",
         vulkan_sdk .. "/Include"
     )
 
@@ -76,7 +54,7 @@ target("Peanut")
 
     -- Windows
     if is_plat("windows") then
-        add_defines("PN_PLATFORM_WINDOWS", "_GLFW_WIN32", "_CRT_SECURE_NO_WARNINGS")
+        add_defines("PN_PLATFORM_WINDOWS", "_CRT_SECURE_NO_WARNINGS")
         add_links("Dwmapi", "opengl32", "gdi32", "user32", "kernel32", "shell32")
     end
 
@@ -95,8 +73,6 @@ target("PeanutApp")
     add_includedirs(
         "vendor/imgui",
         "vendor/imgui/backends",
-        "vendor/GLFW/include",
-        "vendor/glm",
         vulkan_sdk .. "/Include"
     )
 

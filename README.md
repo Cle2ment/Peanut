@@ -22,10 +22,8 @@ xmake run -P . PeanutApp
 ```
 
 ### 3rd party libraries
-- [Dear ImGui](https://github.com/ocornut/imgui) (v1.93.1-docking)
-- [GLFW](https://github.com/glfw/glfw)
-- [stb_image](https://github.com/nothings/stb)
-- [GLM](https://github.com/g-truc/glm) (included for convenience)
+- [Dear ImGui](https://github.com/ocornut/imgui) is pinned as a Git submodule (`vendor/imgui`, docking branch).
+- Xmake installs GLFW 3.4, GLM 1.0.3 and stb 2026.03.18 from xrepo. Update the versions in `xmake.lua` alongside the RayTracing root `xmake.lua` when changing shared dependencies.
 
 ### Additional
 - Peanut uses the [Roboto](https://fonts.google.com/specimen/Roboto) font ([Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0))
