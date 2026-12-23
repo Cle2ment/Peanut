@@ -284,8 +284,6 @@ namespace Peanut {
 		if (m_Image && m_Width == width && m_Height == height)
 			return;
 
-		// TODO: max size?
-
 		m_Width = width;
 		m_Height = height;
 
