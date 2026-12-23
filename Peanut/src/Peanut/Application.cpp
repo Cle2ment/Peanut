@@ -4,6 +4,7 @@
 // Adapted from Dear ImGui Vulkan example
 //
 
+#include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_vulkan.h"
 #include <stdio.h>          // printf, fprintf
@@ -16,6 +17,7 @@
 
 #include <cstring>
 #include <iostream>
+#include <utility>
 
 // Emedded font
 #include "ImGui/Roboto-Regular.embed"
