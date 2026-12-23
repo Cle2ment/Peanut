@@ -1,9 +1,11 @@
 #include "Image.h"
 
-#include "imgui.h"
 #include "backends/imgui_impl_vulkan.h"
 
 #include "Application.h"
+
+#include <cstddef>
+#include <cstring>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -29,6 +31,7 @@ namespace Peanut {
 		{
 			switch (format)
 			{
+				case ImageFormat::None:    return 0;
 				case ImageFormat::RGBA:    return 4;
 				case ImageFormat::RGBA32F: return 16;
 			}
@@ -39,10 +42,11 @@ namespace Peanut {
 		{
 			switch (format)
 			{
+				case ImageFormat::None:    return VK_FORMAT_UNDEFINED;
 				case ImageFormat::RGBA:    return VK_FORMAT_R8G8B8A8_UNORM;
 				case ImageFormat::RGBA32F: return VK_FORMAT_R32G32B32A32_SFLOAT;
 			}
-			return static_cast<VkFormat>(0);
+			return VK_FORMAT_UNDEFINED;
 		}
 
 	}
@@ -213,7 +217,7 @@ namespace Peanut {
 	void Image::SetData(const void* data)
 	{
 		const VkDevice device = Application::GetDevice();
-		const size_t size = static_cast<size_t>(m_Width) * m_Height * Utils::BytesPerPixel(m_Format);
+		const std::size_t size = static_cast<std::size_t>(m_Width) * m_Height * Utils::BytesPerPixel(m_Format);
 		if (!m_Upload.pool)
 			CreateUpload(size);
 		else
@@ -223,7 +227,7 @@ namespace Peanut {
 			check_vk_result(vkResetFences(device, 1, &m_Upload.fence));
 		}
 
-		memcpy(m_Upload.mapped, data, size);
+		std::memcpy(m_Upload.mapped, data, size);
 		VkMappedMemoryRange range = {};
 		range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
 		range.memory = m_Upload.memory;
