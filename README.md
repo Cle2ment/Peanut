@@ -26,7 +26,7 @@ The Windows entry point moved out of the public header. If your executable previ
 2. Include `Peanut/Application.h` and implement `Peanut::CreateApplication(int argc, char** argv)`. The framework takes ownership of the returned application. See [PeanutApp.cpp](PeanutApp/src/PeanutApp.cpp) for layer and menu setup.
 3. Include `imgui.h` directly wherever you use Dear ImGui. `Peanut/Image.h` includes the Vulkan types it uses and no longer needs an ImGui include first.
 
-When building as part of RayTracing, use that repository's build targets and the exact Peanut revision it records. The standalone commands above are only for the framework example.
+When building Peanut Studio, use its build targets and the exact Peanut revision it records. The standalone commands above are only for the framework example.
 
 ## Licenses
 

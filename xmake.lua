@@ -1,6 +1,6 @@
 -- xmake.lua — Peanut standalone build
 -- Peanut is an application framework built with Dear ImGui + Vulkan + GLFW
--- For use as a submodule of RayTracing: build from the parent project's xmake.lua instead
+-- For Peanut Studio, build from the parent project's xmake.lua instead.
 set_project("Peanut")
 set_version("2.0.0")
 set_xmakever("2.7.5")
