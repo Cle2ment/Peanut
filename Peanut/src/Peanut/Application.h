@@ -2,13 +2,14 @@
 
 #include "Layer.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <memory>
 #include <functional>
+#include <type_traits>
 
-#include "imgui.h"
-#include "vulkan/vulkan.h"
+#include <vulkan/vulkan_core.h>
 
 void check_vk_result(VkResult err);
 

@@ -1,7 +1,6 @@
 #include "Peanut/Application.h"
-#include "Peanut/EntryPoint.h"
 
-#include "Peanut/Image.h"
+#include "imgui.h"
 
 class ExampleLayer : public Peanut::Layer
 {

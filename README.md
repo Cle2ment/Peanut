@@ -1,29 +1,33 @@
 # Peanut
 
-Peanut is a simple application framework built with Dear ImGui and designed to be used with Vulkan - basically this means you can seemlessly blend real-time Vulkan rendering with a great UI library to build desktop applications. The plan is to expand Peanut to include common utilities to make immediate-mode desktop apps and simple Vulkan applications.
+Peanut is a Windows x64 application framework for C++17. It creates the GLFW window, manages the Vulkan swapchain and renders a docking-enabled Dear ImGui interface. Add a layer to draw your own UI or use a menu callback to control the application.
 
-Peanut currently targets Windows x64.
+This fork of [Walnut](https://github.com/StudioCherno/Walnut) powers [Peanut Studio](https://github.com/Cle2ment/RayTracing). The `PeanutApp` example shows a button, the Dear ImGui demo window and a **File → Exit** menu. It does not need CUDA or OptiX. For the RTX renderer and scene editor, see the [Peanut Studio releases](https://github.com/Cle2ment/RayTracing/releases).
 
-![PeanutExample](https://hazelengine.com/images/ForestLauncherScreenshot.jpg)
-_<center>Forest Launcher - an application made with Peanut</center>_
+## Run the example
 
-## Requirements
-- [Xmake](https://xmake.io/), MSVC Build Tools with C++17 support, and the Windows SDK.
-- [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows) with `VULKAN_SDK` set, plus a Vulkan 1.3 driver supporting dynamic rendering and synchronization2. Debug builds use the Khronos validation layer.
-
-## Getting Started
-Run these commands from the Peanut directory. The explicit project directory also works when Peanut is a submodule of another Xmake project.
+Install [Xmake](https://xmake.io/), MSVC Build Tools with C++17 support, the Windows SDK and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows). Set `VULKAN_SDK` to the SDK directory. The driver must support Vulkan 1.3, dynamic rendering and synchronization2. Debug builds use the Khronos validation layer.
 
 ```powershell
-git submodule update --init --recursive
+git clone --recursive https://github.com/Cle2ment/Peanut.git
+cd Peanut
 xmake f -P . -m release -y
 xmake build -P . PeanutApp
 xmake run -P . PeanutApp
 ```
 
-### 3rd party libraries
-- [Dear ImGui](https://github.com/ocornut/imgui) is pinned as a Git submodule (`vendor/imgui`, docking branch).
-- Xmake installs GLFW 3.4, GLM 1.0.3 and stb 2026.03.18 from xrepo. Update the versions in `xmake.lua` alongside the RayTracing root `xmake.lua` when changing shared dependencies.
+If you already have a checkout, run `git submodule update --init --recursive` there first. The project pins Dear ImGui in `vendor/imgui`; a GitHub source archive does not include its contents. Xmake installs GLFW, GLM and stb from xrepo at the versions in [xmake.lua](xmake.lua).
 
-### Additional
-- Peanut uses the [Roboto](https://fonts.google.com/specimen/Roboto) font ([Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0))
+## Upgrade to 2.0
+
+The Windows entry point moved out of the public header. If your executable previously included `Peanut/EntryPoint.h` to define `main`, update its build:
+
+1. Link the `Peanut` static library. Compile [Peanut/EntryPoint.cpp](Peanut/EntryPoint.cpp) **once per executable** with `PN_PLATFORM_WINDOWS` defined. Do not put it in the library or add it to an executable that supplies its own entry point.
+2. Include `Peanut/Application.h` and implement `Peanut::CreateApplication(int argc, char** argv)`. The framework takes ownership of the returned application. See [PeanutApp.cpp](PeanutApp/src/PeanutApp.cpp) for layer and menu setup.
+3. Include `imgui.h` directly wherever you use Dear ImGui. `Peanut/Image.h` includes the Vulkan types it uses and no longer needs an ImGui include first.
+
+When building as part of RayTracing, use that repository's build targets and the exact Peanut revision it records. The standalone commands above are only for the framework example.
+
+## Licenses
+
+Peanut is distributed under the [MIT license](LICENSE.txt). The embedded Roboto Regular font has a separate [Apache 2.0 license](licenses/Roboto.txt). Keep those notices, [Dear ImGui's license](https://github.com/ocornut/imgui/blob/144727fad6ded3055d388dadc4072c9c25ee1891/LICENSE.txt) and the notices for your other dependencies with redistributed applications.

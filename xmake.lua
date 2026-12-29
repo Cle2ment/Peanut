@@ -2,7 +2,7 @@
 -- Peanut is an application framework built with Dear ImGui + Vulkan + GLFW
 -- For use as a submodule of RayTracing: build from the parent project's xmake.lua instead
 set_project("Peanut")
-set_version("1.1")
+set_version("2.0.0")
 set_xmakever("2.7.5")
 
 add_rules("mode.debug", "mode.release", "mode.releasedbg")
@@ -67,6 +67,7 @@ target("PeanutApp")
     set_languages("c++17")
 
     add_files("PeanutApp/src/**.cpp")
+    add_files("Peanut/EntryPoint.cpp")
     add_deps("Peanut")
 
     -- Headers used directly by the example
