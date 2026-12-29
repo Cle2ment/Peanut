@@ -2,7 +2,7 @@
 
 Peanut is a Windows x64 application framework for C++17. It creates the GLFW window, manages the Vulkan swapchain and renders a docking-enabled Dear ImGui interface. Add a layer to draw your own UI or use a menu callback to control the application.
 
-This fork of [Walnut](https://github.com/StudioCherno/Walnut) powers [Peanut Studio](https://github.com/Cle2ment/RayTracing). The `PeanutApp` example shows a button, the Dear ImGui demo window and a **File → Exit** menu. It does not need CUDA or OptiX. For the RTX renderer and scene editor, see the [Peanut Studio releases](https://github.com/Cle2ment/RayTracing/releases).
+This fork of [Walnut](https://github.com/StudioCherno/Walnut) powers [Peanut Studio](https://github.com/Cle2ment/PeanutStudio). The `PeanutApp` example shows a button, the Dear ImGui demo window and a **File → Exit** menu. It does not need CUDA or OptiX. For the RTX renderer and scene editor, see the [Peanut Studio releases](https://github.com/Cle2ment/PeanutStudio/releases).
 
 ## Run the example
 
