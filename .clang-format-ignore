@@ -1,0 +1,6 @@
+vendor/**
+build/**
+.xmake/**
+bin/**
+bin-int/**
+**/*.embed
