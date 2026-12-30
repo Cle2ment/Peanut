@@ -1,0 +1,26 @@
+root = true
+
+# Keep third-party sources and the embedded font out of the project rules.
+[{Peanut,PeanutApp}/**.{cpp,h}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[/*.lua]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[/{.editorconfig,.gitattributes,.clang-format,.clang-format-ignore,.styluaignore,stylua.toml}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
