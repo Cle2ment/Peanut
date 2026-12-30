@@ -8,14 +8,14 @@
 
 int APIENTRY WinMain(HINSTANCE hInst, HINSTANCE hInstPrev, PSTR cmdline, int cmdshow)
 {
-	return Peanut::Main(__argc, __argv);
+    return Peanut::Main(__argc, __argv);
 }
 
 #else
 
 int main(int argc, char** argv)
 {
-	return Peanut::Main(argc, argv);
+    return Peanut::Main(argc, argv);
 }
 
 #endif // PN_DIST
