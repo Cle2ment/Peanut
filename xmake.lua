@@ -19,66 +19,58 @@ end
 
 -- ── Peanut (static library) ──
 target("Peanut")
-    set_kind("static")
-    set_languages("c++17")
+set_kind("static")
+set_languages("c++17")
 
-    -- Framework source files
-    add_files("Peanut/src/**.cpp")
+-- Framework source files
+add_files("Peanut/src/**.cpp")
 
-    -- ImGui core + Vulkan/GLFW backends
-    add_files(
-        "vendor/imgui/imgui.cpp",
-        "vendor/imgui/imgui_draw.cpp",
-        "vendor/imgui/imgui_tables.cpp",
-        "vendor/imgui/imgui_widgets.cpp",
-        "vendor/imgui/imgui_demo.cpp",
-        "vendor/imgui/backends/imgui_impl_vulkan.cpp",
-        "vendor/imgui/backends/imgui_impl_glfw.cpp",
-        {public = false}
-    )
+-- ImGui core + Vulkan/GLFW backends
+add_files(
+    "vendor/imgui/imgui.cpp",
+    "vendor/imgui/imgui_draw.cpp",
+    "vendor/imgui/imgui_tables.cpp",
+    "vendor/imgui/imgui_widgets.cpp",
+    "vendor/imgui/imgui_demo.cpp",
+    "vendor/imgui/backends/imgui_impl_vulkan.cpp",
+    "vendor/imgui/backends/imgui_impl_glfw.cpp",
+    { public = false }
+)
 
-    add_packages("glm", "glfw", {public = true})
-    add_packages("stb")
+add_packages("glm", "glfw", { public = true })
+add_packages("stb")
 
-    -- Include paths
-    add_includedirs("Peanut/src", {public = true})
-    add_includedirs(
-        "vendor/imgui",
-        "vendor/imgui/backends",
-        vulkan_sdk .. "/Include"
-    )
+-- Include paths
+add_includedirs("Peanut/src", { public = true })
+add_includedirs("vendor/imgui", "vendor/imgui/backends", vulkan_sdk .. "/Include")
 
-    -- Vulkan link
-    add_links("vulkan-1")
-    add_linkdirs(vulkan_sdk .. "/Lib")
+-- Vulkan link
+add_links("vulkan-1")
+add_linkdirs(vulkan_sdk .. "/Lib")
 
-    -- Windows
-    if is_plat("windows") then
-        add_defines("PN_PLATFORM_WINDOWS", "_CRT_SECURE_NO_WARNINGS")
-        add_links("Dwmapi", "opengl32", "gdi32", "user32", "kernel32", "shell32")
-    end
+-- Windows
+if is_plat("windows") then
+    add_defines("PN_PLATFORM_WINDOWS", "_CRT_SECURE_NO_WARNINGS")
+    add_links("Dwmapi", "opengl32", "gdi32", "user32", "kernel32", "shell32")
+end
 
-    -- Config defines
-    add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
+-- Config defines
+add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
 
 -- ── PeanutApp (example executable) ──
 target("PeanutApp")
-    set_kind("binary")
-    set_languages("c++17")
+set_kind("binary")
+set_languages("c++17")
 
-    add_files("PeanutApp/src/**.cpp")
-    add_files("Peanut/EntryPoint.cpp")
-    add_deps("Peanut")
+add_files("PeanutApp/src/**.cpp")
+add_files("Peanut/EntryPoint.cpp")
+add_deps("Peanut")
 
-    -- Headers used directly by the example
-    add_includedirs(
-        "vendor/imgui",
-        "vendor/imgui/backends",
-        vulkan_sdk .. "/Include"
-    )
+-- Headers used directly by the example
+add_includedirs("vendor/imgui", "vendor/imgui/backends", vulkan_sdk .. "/Include")
 
-    if is_plat("windows") then
-        add_defines("PN_PLATFORM_WINDOWS")
-    end
+if is_plat("windows") then
+    add_defines("PN_PLATFORM_WINDOWS")
+end
 
-    add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
+add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
