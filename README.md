@@ -16,7 +16,9 @@ xmake build -P . PeanutApp
 xmake run -P . PeanutApp
 ```
 
-If you already have a checkout, run `git submodule update --init --recursive` there first. The project pins Dear ImGui in `vendor/imgui`; a GitHub source archive does not include its contents. Xmake installs GLFW, GLM and stb from xrepo at the versions in [xmake.lua](xmake.lua).
+If you already have a checkout, run `git submodule update --init --recursive` there first. Dear ImGui is the only dependency under `vendor/`. Keep `vendor/imgui` at the commit recorded by Peanut. GitHub source archives omit its contents.
+
+Use [xmake.lua](xmake.lua) for standalone builds. Xmake gets GLFW, GLM and stb from xrepo. The old Premake entry point and local copies of those libraries are no longer needed.
 
 ## Upgrade to 2.0
 

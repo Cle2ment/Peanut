@@ -11,10 +11,6 @@ bin-int/
 *.vcxproj.filters
 *.sln
 
-# Exclude
-!vendor/bin
-
-# Legacy checkouts and headers now supplied by xrepo
-/vendor/GLFW/
-/vendor/glm/
-/vendor/stb_image/
+# Only Dear ImGui is a submodule. Ignore leftover copies from older checkouts.
+/vendor/*
+!/vendor/imgui
