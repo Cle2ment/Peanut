@@ -1,11 +1,14 @@
 #include "Image.h"
 
-#include "backends/imgui_impl_vulkan.h"
-
 #include "Application.h"
 
 #include <cstddef>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <stdexcept>
+#include <utility>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -26,7 +29,7 @@ static uint32_t GetVulkanMemoryType(VkMemoryPropertyFlags properties, uint32_t t
             return i;
     }
 
-    return 0xffffffff;
+    throw std::runtime_error("Peanut: no compatible Vulkan image memory type.");
 }
 
 static uint32_t BytesPerPixel(ImageFormat format)
@@ -36,6 +39,7 @@ static uint32_t BytesPerPixel(ImageFormat format)
     case ImageFormat::None:
         return 0;
     case ImageFormat::RGBA:
+    case ImageFormat::BGRA:
         return 4;
     case ImageFormat::RGBA32F:
         return 16;
@@ -53,6 +57,8 @@ static VkFormat PeanutFormatToVulkanFormat(ImageFormat format)
         return VK_FORMAT_R8G8B8A8_UNORM;
     case ImageFormat::RGBA32F:
         return VK_FORMAT_R32G32B32A32_SFLOAT;
+    case ImageFormat::BGRA:
+        return VK_FORMAT_B8G8R8A8_UNORM;
     }
     return VK_FORMAT_UNDEFINED;
 }
@@ -61,7 +67,7 @@ static VkFormat PeanutFormatToVulkanFormat(ImageFormat format)
 
 Image::Image(std::string_view path) : m_Filepath(path)
 {
-    int width, height, channels;
+    int width = 0, height = 0, channels = 0;
     uint8_t* data = nullptr;
 
     if (stbi_is_hdr(m_Filepath.c_str()))
@@ -75,30 +81,51 @@ Image::Image(std::string_view path) : m_Filepath(path)
         m_Format = ImageFormat::RGBA;
     }
 
-    m_Width = width;
-    m_Height = height;
-
-    AllocateMemory(m_Width * m_Height * Utils::BytesPerPixel(m_Format));
-    SetData(data);
-    stbi_image_free(data);
+    std::unique_ptr<void, decltype(&stbi_image_free)> pixels(data, stbi_image_free);
+    if (!pixels || width <= 0 || height <= 0)
+        throw std::runtime_error("Peanut: cannot load image " + m_Filepath);
+    m_Width = static_cast<uint32_t>(width);
+    m_Height = static_cast<uint32_t>(height);
+    try
+    {
+        AllocateMemory();
+        SetData(pixels.get());
+    }
+    catch (...)
+    {
+        Release(false);
+        throw;
+    }
 }
 
 Image::Image(uint32_t width, uint32_t height, ImageFormat format, const void* data)
     : m_Width(width), m_Height(height), m_Format(format)
 {
-    AllocateMemory(m_Width * m_Height * Utils::BytesPerPixel(m_Format));
-    if (data)
-        SetData(data);
+    try
+    {
+        AllocateMemory();
+        if (data)
+            SetData(data);
+    }
+    catch (...)
+    {
+        Release(false);
+        throw;
+    }
 }
 
 Image::~Image()
 {
-    Release();
+    Release(true);
 }
 
-void Image::AllocateMemory(uint64_t size)
+void Image::AllocateMemory()
 {
+    if (!m_Width || !m_Height || !Utils::BytesPerPixel(m_Format))
+        throw std::invalid_argument("Peanut: invalid image size or format.");
     VkDevice device = Application::GetDevice();
+    if (!device)
+        throw std::logic_error("Peanut: images require an active Vulkan device.");
 
     VkResult err;
 
@@ -149,35 +176,61 @@ void Image::AllocateMemory(uint64_t size)
         check_vk_result(err);
     }
 
-    m_DescriptorSet = ImGui_ImplVulkan_AddTexture(m_ImageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    m_DescriptorSet = Application::CreateTextureDescriptor(m_ImageView, vulkanFormat);
 }
 
-void Image::Release()
+void Image::DestroyUpload(VkDevice device, const Upload& upload) noexcept
 {
-    Application::SubmitResourceFree(
-        [imageView = m_ImageView, image = m_Image, memory = m_Memory, upload = m_Upload,
-         descriptorSet = m_DescriptorSet]()
+    vkDestroyFence(device, upload.fence, nullptr);
+    vkDestroyCommandPool(device, upload.pool, nullptr);
+    if (upload.mapped)
+        vkUnmapMemory(device, upload.memory);
+    vkDestroyBuffer(device, upload.buffer, nullptr);
+    vkFreeMemory(device, upload.memory, nullptr);
+}
+
+void Image::Release(bool defer) noexcept
+{
+    if (!m_Image)
+        return;
+
+    auto release = [imageView = m_ImageView, image = m_Image, memory = m_Memory, upload = m_Upload,
+                    descriptor = m_DescriptorSet]() noexcept
+    {
+        const auto device = Application::GetDevice();
+        DestroyUpload(device, upload);
+        Application::FreeTextureDescriptor(descriptor);
+        vkDestroyImageView(device, imageView, nullptr);
+        vkDestroyImage(device, image, nullptr);
+        vkFreeMemory(device, memory, nullptr);
+    };
+    if (defer)
+    {
+        try
         {
-            VkDevice device = Application::GetDevice();
-
-            if (upload.pool)
+            Application::SubmitResourceFree(release);
+        }
+        catch (...)
+        {
+            // If queueing destruction fails, discard unsubmitted draws referencing
+            // this texture and wait for submitted work before freeing it directly.
+            Application::ForgetTexture(m_DescriptorSet);
+            const auto result = vkDeviceWaitIdle(Application::GetDevice());
+            if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
             {
-                vkDestroyFence(device, upload.fence, nullptr);
-                vkDestroyCommandPool(device, upload.pool, nullptr);
-                vkUnmapMemory(device, upload.memory);
-                vkDestroyBuffer(device, upload.buffer, nullptr);
-                vkFreeMemory(device, upload.memory, nullptr);
+                std::fprintf(stderr, "Peanut: cannot safely release image (VkResult %d).\n", result);
+                std::abort();
             }
-            ImGui_ImplVulkan_RemoveTexture(descriptorSet);
-            vkDestroyImageView(device, imageView, nullptr);
-            vkDestroyImage(device, image, nullptr);
-            vkFreeMemory(device, memory, nullptr);
-        });
+            release();
+        }
+    }
+    else
+        release();
 
-    m_DescriptorSet = nullptr;
-    m_ImageView = nullptr;
-    m_Image = nullptr;
-    m_Memory = nullptr;
+    m_DescriptorSet = VK_NULL_HANDLE;
+    m_ImageView = VK_NULL_HANDLE;
+    m_Image = VK_NULL_HANDLE;
+    m_Memory = VK_NULL_HANDLE;
     m_Upload = {};
 }
 
@@ -227,13 +280,27 @@ void Image::SetData(const void* data)
 {
     const VkDevice device = Application::GetDevice();
     const std::size_t size = static_cast<std::size_t>(m_Width) * m_Height * Utils::BytesPerPixel(m_Format);
+    if (!data)
+        throw std::invalid_argument("Peanut: image upload data is null.");
     if (!m_Upload.pool)
-        CreateUpload(size);
-    else
+    {
+        try
+        {
+            CreateUpload(size);
+        }
+        catch (...)
+        {
+            DestroyUpload(device, m_Upload);
+            m_Upload = {};
+            throw;
+        }
+    }
+    if (m_Upload.inFlight)
     {
         // Wait only when reusing the staging memory, not on the current frame's copy.
         check_vk_result(vkWaitForFences(device, 1, &m_Upload.fence, VK_TRUE, UINT64_MAX));
         check_vk_result(vkResetFences(device, 1, &m_Upload.fence));
+        m_Upload.inFlight = false;
     }
 
     std::memcpy(m_Upload.mapped, data, size);
@@ -251,6 +318,7 @@ void Image::SetData(const void* data)
     submit.commandBufferInfoCount = 1;
     submit.pCommandBufferInfos = &command;
     check_vk_result(vkQueueSubmit2(Application::GetQueue(), 1, &submit, m_Upload.fence));
+    m_Upload.inFlight = true;
 }
 
 void Image::RecordUpload(VkCommandBuffer cmd, VkBuffer src, VkImage dst, uint32_t width, uint32_t height)
@@ -293,11 +361,14 @@ void Image::Resize(uint32_t width, uint32_t height)
     if (m_Image && m_Width == width && m_Height == height)
         return;
 
-    m_Width = width;
-    m_Height = height;
-
-    Release();
-    AllocateMemory(m_Width * m_Height * Utils::BytesPerPixel(m_Format));
+    Image replacement(width, height, m_Format);
+    std::swap(m_Width, replacement.m_Width);
+    std::swap(m_Height, replacement.m_Height);
+    std::swap(m_Image, replacement.m_Image);
+    std::swap(m_ImageView, replacement.m_ImageView);
+    std::swap(m_Memory, replacement.m_Memory);
+    std::swap(m_DescriptorSet, replacement.m_DescriptorSet);
+    std::swap(m_Upload, replacement.m_Upload);
 }
 
 }

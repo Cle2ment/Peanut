@@ -30,11 +30,15 @@ class Application
 public:
     Application(const ApplicationSpecification& applicationSpecification = ApplicationSpecification());
     ~Application();
+    Application(const Application&) = delete;
+    Application& operator=(const Application&) = delete;
 
     static Application& Get();
 
     void Run();
-    void SetMenubarCallback(const std::function<void()>& menubarCallback) { m_MenubarCallback = menubarCallback; }
+    // Queue a premultiplied-alpha texture in OnUIRender. Coordinates are physical
+    // framebuffer pixels measured from the top left. Later draws blend over earlier ones.
+    void DrawImage(VkDescriptorSet texture, float x, float y, float width, float height, bool flipY = false);
 
     template <typename T> void PushLayer()
     {
@@ -67,21 +71,29 @@ public:
     static bool IsRunning() { return s_IsRunning; }
 
 private:
+    friend class Image;
+    static VkDescriptorSet CreateTextureDescriptor(VkImageView view, VkFormat format);
+    static void FreeTextureDescriptor(VkDescriptorSet descriptor) noexcept;
+    static void ForgetTexture(VkDescriptorSet descriptor) noexcept;
+
     static inline bool s_IsRunning = true;
     void Init();
-    void Shutdown();
+    void Shutdown() noexcept;
 
 private:
     ApplicationSpecification m_Specification;
     GLFWwindow* m_WindowHandle = nullptr;
+    bool m_GlfwInitialized = false;
     bool m_Running = false;
+    bool m_InRun = false;
+    bool m_RunFailed = false;
+    int m_FramebufferWidth = 0;
+    int m_FramebufferHeight = 0;
 
     float m_TimeStep = 0.0f;
-    float m_FrameTime = 0.0f;
     float m_LastFrameTime = 0.0f;
 
     std::vector<std::shared_ptr<Layer>> m_LayerStack;
-    std::function<void()> m_MenubarCallback;
 };
 
 // Implemented by CLIENT
