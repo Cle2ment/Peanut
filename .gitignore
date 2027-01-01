@@ -11,6 +11,5 @@ bin-int/
 *.vcxproj.filters
 *.sln
 
-# Only Dear ImGui is a submodule. Ignore leftover copies from older checkouts.
-/vendor/*
-!/vendor/imgui
+# Ignore leftover local dependencies from older checkouts.
+/vendor/

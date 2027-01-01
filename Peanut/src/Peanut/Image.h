@@ -13,7 +13,8 @@ enum class ImageFormat
 {
     None = 0,
     RGBA,
-    RGBA32F
+    RGBA32F,
+    BGRA
 };
 
 class Image
@@ -22,6 +23,8 @@ public:
     Image(std::string_view path);
     Image(uint32_t width, uint32_t height, ImageFormat format, const void* data = nullptr);
     ~Image();
+    Image(const Image&) = delete;
+    Image& operator=(const Image&) = delete;
 
     void SetData(const void* data);
 
@@ -37,9 +40,11 @@ public:
     uint32_t GetHeight() const { return m_Height; }
 
 private:
-    void AllocateMemory(uint64_t size);
-    void Release();
+    void AllocateMemory();
+    void Release(bool defer) noexcept;
+    struct Upload;
     void CreateUpload(VkDeviceSize size);
+    static void DestroyUpload(VkDevice device, const Upload& upload) noexcept;
 
 private:
     uint32_t m_Width = 0, m_Height = 0;
@@ -58,6 +63,7 @@ private:
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer command = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
+        bool inFlight = false;
     } m_Upload;
 
     VkDescriptorSet m_DescriptorSet = nullptr;
